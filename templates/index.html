@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CandyHub</title>
+    <script src="/static/coi-serviceworker.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+    <style>
+        :root { --primary: #ff758c; --bg-grad: linear-gradient(135deg, #667eea, #764ba2, #ff758c); --glass: rgba(255,255,255,0.15); --glass-border: rgba(255, 255, 255, 0.3); }
+        body { margin: 0; font-family: -apple-system, sans-serif; background: var(--bg-grad); color: white; background-attachment: fixed; padding-top: 130px; -webkit-tap-highlight-color: transparent; }
+        header { position: fixed; top: 0; left: 0; width: 100%; height: 60px; background: rgba(20, 20, 30, 0.95); backdrop-filter: blur(20px); display: flex; align-items: center; justify-content: space-between; padding: 0 15px; box-sizing: border-box; z-index: 1000; border-bottom: 1px solid var(--glass-border); }
+        .logo { font-size: 18px; font-weight: 800; color: #ff9a9e; text-decoration: none; text-transform: uppercase; }
+        .admin-btn { font-size: 22px; text-decoration: none; cursor: pointer; padding: 10px; }
+        .search-container { position: fixed; top: 60px; left: 0; width: 100%; height: 60px; background: rgba(0,0,0,0.1); backdrop-filter: blur(10px); display: flex; align-items: center; justify-content: center; z-index: 999; }
+        .global-search { width: 90%; max-width: 600px; padding: 10px 20px; font-size: 16px; background: white; border: none; border-radius: 30px; color: #333; outline: none; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .container { padding: 10px; padding-bottom: 120px; max-width: 1000px; margin: 0 auto; }
+        .category-nav { display: flex; justify-content: center; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+        .cat-btn { padding: 8px 20px; border-radius: 20px; border: 1px solid white; background: transparent; color: white; font-weight: bold; cursor: pointer; font-size: 13px; transition: 0.2s; }
+        .cat-btn.active { background: white; color: #d6336c; transform: scale(1.05); }
+        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+        @media (min-width: 768px) { .grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 20px; } }
+        .card { background: var(--glass); border-radius: 15px; overflow: hidden; padding: 8px; text-align: center; position: relative; border: 1px solid rgba(255,255,255,0.1); }
+        .thumbnail-wrapper { width: 100%; height: 100px; background: #000; border-radius: 10px; overflow: hidden; margin-bottom: 5px; position: relative; }
+        .preview-video { width: 100%; height: 100%; object-fit: cover; }
+        .title { font-size: 13px; margin: 0 0 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+        .btn-group { display: flex; gap: 5px; width: 100%; }
+        .btn { flex: 1; background: white; color: #d6336c; padding: 8px 0; border-radius: 8px; text-decoration: none; font-size: 11px; font-weight: bold; border:none; cursor: pointer; text-align: center; display: block; }
+        .btn-save { background: rgba(255,255,255,0.2); color: white; }
+        .downloader-box { background: rgba(0,0,0,0.3); padding: 15px; border-radius: 15px; margin-bottom: 20px; text-align: center; border: 1px solid rgba(255,255,255,0.1); }
+        .dl-input { width: 70%; padding: 10px; border-radius: 20px; border: none; outline: none; margin-right: 5px; }
+        .dl-btn { padding: 10px 20px; background: #ff9a9e; border: none; border-radius: 20px; color: white; font-weight: bold; cursor: pointer; }
+        .dl-result, .dl-progress-box { display: none; margin-top: 15px; background: rgba(0,0,0,0.2); padding: 10px; border-radius: 10px; }
+        .dl-thumb { width: 80px; height: 45px; object-fit: cover; border-radius: 5px; background: black; }
+        .qual-btn { padding: 5px 10px; background: rgba(255,255,255,0.2); border: 1px solid white; color: white; border-radius: 10px; font-size: 11px; cursor: pointer; margin: 2px; }
+        .dl-bar-track { width: 100%; height: 8px; background: rgba(255,255,255,0.1); border-radius: 5px; overflow: hidden; margin-bottom: 5px; }
+        .dl-bar-fill { height: 100%; width: 0%; background: #00ff88; transition: width 0.2s; box-shadow: 0 0 10px #00ff88; }
+        .dl-options { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; margin-top: 10px; }
+        #optBar { display: none; position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); width: 90%; max-width: 400px; background: #222; border: 1px solid #00ff88; border-radius: 20px; z-index: 4000; padding: 10px; box-shadow: 0 5px 20px rgba(0,0,0,0.5); }
+        .bar-label { color: #00ff88; font-size: 12px; font-weight: bold; margin-bottom: 5px; display:block; text-align:center; }
+        .bar-track { width: 100%; height: 6px; background: rgba(255,255,255,0.2); border-radius: 10px; overflow: hidden; }
+        .bar-fill { height: 100%; width: 0%; background: #00ff88; transition: width 0.3s; }
+        
+        .admin-section { display: none; }
+        .admin-section.active { display: block; animation: fadeIn 0.3s; }
+        .stat-card { background: rgba(0,0,0,0.3); padding: 15px; border-radius: 15px; text-align: center; flex: 1; min-width: 100px; border: 1px solid rgba(255,255,255,0.1); }
+        .stat-val { font-size: 20px; font-weight: bold; color: #00ff88; }
+        .stat-label { font-size: 11px; color: #ccc; text-transform: uppercase; }
+        .admin-table { width: 100%; border-collapse: collapse; font-size: 13px; background: rgba(0,0,0,0.2); border-radius: 10px; overflow: hidden; }
+        .admin-table th { background: rgba(255,255,255,0.1); padding: 10px; text-align: left; color: #ff9a9e; }
+        .admin-table td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .del-btn { color: #ff3b30; text-decoration: none; padding: 5px 10px; background: rgba(255,59,48,0.1); border-radius: 5px; font-weight: bold; font-size: 10px; }
+
+        .sticky-player { position: fixed; bottom: 15px; left: 10px; right: 10px; background: rgba(30, 20, 40, 0.95); backdrop-filter: blur(20px); padding: 10px 20px; border-radius: 20px; display: flex; align-items: center; justify-content: space-between; z-index: 500; cursor: pointer; box-shadow: 0 10px 30px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.2); }
+        .full-player { position: fixed; bottom: -120vh; left: 0; width: 100%; height: 100vh; background: rgba(10, 5, 20, 0.98); z-index: 1500; display: flex; flex-direction: column; transition: bottom 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+        .full-player.active { bottom: 0; }
+        
+        .close-player-btn { position: absolute; top: 80px; right: 20px; background: rgba(255,59,48,0.2); border: 1px solid rgba(255,59,48,0.5); color: #ff3b30; padding: 8px 15px; border-radius: 30px; font-weight: bold; cursor: pointer; z-index: 2000; font-size: 12px; }
+        .list-toggle-btn { position: absolute; top: 80px; left: 20px; background: rgba(255,255,255,0.15); border: 1px solid rgba(255,255,255,0.3); color: white; padding: 8px 15px; border-radius: 12px; font-size: 12px; font-weight: bold; cursor: pointer; z-index: 2000; }
+        
+        .fp-main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; width: 100%; box-sizing: border-box; }
+        .vinyl { width: 220px; height: 220px; background: radial-gradient(circle, #444 10%, #111 40%); border-radius: 50%; margin-bottom: 20px; border: 6px solid rgba(255,255,255,0.1); animation: spin 6s linear infinite paused; box-shadow: 0 0 50px rgba(255, 117, 140, 0.2); }
+        .vinyl.spinning { animation-play-state: running; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        
+        .controls { display: flex; gap: 15px; margin-top: 20px; align-items: center; }
+        .c-btn { background: none; border: none; color: rgba(255,255,255,0.6); font-size: 24px; cursor:pointer; padding: 5px; transition: color 0.2s; }
+        .c-btn.active { color: #ff758c; text-shadow: 0 0 10px #ff758c; }
+        .c-btn.dj-active { color: #00ff88; text-shadow: 0 0 15px #00ff88; }
+        .big-play { width: 70px; height: 70px; border-radius: 50%; background: #ff758c; border: none; font-size: 30px; color: white; cursor: pointer; box-shadow: 0 5px 20px rgba(255, 117, 140, 0.4); }
+
+        .fp-sidebar { height: 0; overflow: hidden; background: rgba(255,255,255,0.05); transition: height 0.3s ease-out; width: 100%; border-top: 1px solid rgba(255,255,255,0.1); display: flex; flex-direction: column; }
+        .fp-sidebar.expanded { height: 40%; } 
+        .list-search { width: 90%; padding: 10px; margin: 10px auto; background: rgba(0,0,0,0.3); border: none; border-radius: 8px; color: white; display: block; }
+        .song-list-container { overflow-y: auto; flex: 1; }
+        .song-row { padding: 12px 20px; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .song-row:hover { background: rgba(255,255,255,0.1); }
+        .song-row.active { color: #ff758c; font-weight: bold; border-left: 3px solid #ff758c; }
+
+        .video-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: black; z-index: 2000; display: none; flex-direction: column; align-items: center; justify-content: center; }
+        .video-modal.active { display: flex; }
+        video.main-v { width: 100%; max-height: 80vh; }
+        .close-vid { position: absolute; top: 20px; left: 20px; padding: 10px 20px; background: rgba(255,255,255,0.2); color: white; border-radius: 20px; cursor: pointer; font-weight: bold; }
+        
+        .modal-bg { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.8); z-index:3000; align-items:center; justify-content:center; flex-direction:column; }
+        .dest-modal { background: #222; padding: 25px; border-radius: 20px; text-align: center; border: 1px solid #444; width: 90%; max-width: 350px; }
+        .dest-btn { display: block; width: 100%; padding: 12px; margin: 10px 0; border-radius: 10px; border: none; font-weight: bold; font-size: 16px; cursor: pointer; transition: 0.2s; }
+        .btn-opt-1 { background: #667eea; color: white; }
+        .btn-opt-2 { background: #ff758c; color: white; }
+        .btn-opt-3 { background: #333; color: #ccc; border: 1px solid #555; }
+        .opt-radio-group { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; text-align: left; }
+        .opt-radio-label { display: flex; align-items: center; color: white; font-size: 13px; cursor: pointer; background: rgba(255,255,255,0.1); padding: 8px; border-radius: 8px; }
+        .opt-radio-label input { margin-right: 10px; }
+        
+        .dj-btn-container { text-align: center; margin-top: 15px; }
+        .dj-toggle-btn { background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); color: #ccc; padding: 8px 20px; border-radius: 20px; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        .dj-toggle-btn.active { background: #00ff88; color: black; border-color: #00ff88; box-shadow: 0 0 15px rgba(0, 255, 136, 0.5); }
+        
+        .countdown-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); z-index: 5000; display: flex; align-items: center; justify-content: center; font-size: 100px; font-weight: 800; color: #00ff88; text-shadow: 0 0 50px #00ff88; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    {% if page == 'dashboard' %}
+    <header><a href="/" class="logo">🍬 CandyHub</a><a href="/admin" class="admin-btn">🔒</a></header>
+    <div class="search-container"><input type="text" class="global-search" placeholder="🔍 Search..." onkeyup="filterContent(this.value)"></div>
+    <div class="container">
+        <div class="downloader-box">
+            <div style="display:flex; justify-content:center;">
+                <input type="text" id="dlLink" class="dl-input" placeholder="YouTube/Insta Link...">
+                <button class="dl-btn" onclick="fetchInfo()">🔍 Search</button>
+            </div>
+            <div id="dlResult" class="dl-result">
+                <img id="dlThumb" class="dl-thumb" src="">
+                <div style="text-align:left; flex:1; margin-left:10px;"><div id="dlTitle" style="font-weight:bold; font-size:12px;"></div></div>
+                <div id="dlOptions" class="dl-options"></div>
+            </div>
+            <div id="dlProgressBox" class="dl-progress-box">
+                <div id="dlMsg" style="font-size:12px; font-weight:bold; margin-bottom:5px;">Initializing...</div>
+                <div class="dl-bar-track"><div id="dlBar" class="dl-bar-fill"></div></div>
+                <div style="display:flex; justify-content:space-between; font-size:10px; opacity:0.7"><span id="dlSize"></span><span id="dlSpeed"></span></div>
+            </div>
+        </div>
+
+        <div class="category-nav">
+            <button class="cat-btn active" onclick="showTab('movies')">🎬 Videos</button>
+            <button class="cat-btn" onclick="showTab('music')">🎵 Music</button>
+            <button class="cat-btn" onclick="showTab('downloads')">⬇️ Downloads</button>
+        </div>
+        <div id="content-grid" class="grid"></div>
+        <br>
+        <button onclick="document.getElementById('file').click()" style="width:100%; padding:15px; background:rgba(255,255,255,0.2); border:1px dashed white; border-radius:15px; color:white; font-weight:bold;">☁ Upload File</button>
+        <input type="file" id="file" style="display:none" onchange="promptDestination()">
+    </div>
+
+    <div id="optBar"><span id="optMsg" class="bar-label">Processing...</span><div class="bar-track"><div id="optFill" class="bar-fill"></div></div></div>
+
+    <div id="destModal" class="modal-bg">
+        <div class="dest-modal">
+            <h3 style="margin-bottom:15px; color:white;">Upload Settings</h3>
+            <div id="destFileName" style="font-size:12px; color:#aaa; margin-bottom:15px;"></div>
+            <div class="opt-radio-group">
+                <label class="opt-radio-label"><input type="radio" name="optMode" value="client" checked> ⚡ <b>Client-Side</b> (Save Server CPU)</label>
+                <label class="opt-radio-label"><input type="radio" name="optMode" value="server"> 🖥️ <b>Server-Side</b> (Convert on Server)</label>
+                <label class="opt-radio-label"><input type="radio" name="optMode" value="none"> 🚀 <b>None</b> (Fastest, No Convert)</label>
+            </div>
+            <button id="btnDest1" class="dest-btn btn-opt-1">Movies Folder</button>
+            <button id="btnDest2" class="dest-btn btn-opt-2">Downloads Folder</button>
+            <button class="dest-btn btn-opt-3" onclick="closeDestModal()">Cancel</button>
+        </div>
+    </div>
+
+    <div id="countdown" class="countdown-overlay" style="display:none"></div>
+
+    <div class="sticky-player" onclick="openPlayer()"><div style="font-weight:bold; color:#ff9a9e;" id="miniTitle">Swayamsiddha Music</div><button class="c-btn" id="miniPlayBtn" onclick="event.stopPropagation(); toggleAudio()">▶</button></div>
+    
+    <div class="full-player" id="fullPlayer">
+        <button class="list-toggle-btn" onclick="togglePlaylist()">📜 List</button>
+        <button class="close-player-btn" onclick="closePlayer()">❌ CLOSE</button>
+        <div class="fp-main">
+            <div class="vinyl" id="vinyl"></div>
+            <div id="fpTitle" style="font-size:18px; font-weight:bold; margin-bottom:20px; text-align:center; padding:0 20px;">No Song</div>
+            <input type="range" id="seekSlider" value="0" max="100" oninput="seekAudio()" style="width:80%; height:5px; border-radius:5px;">
+            <div class="controls">
+                <button class="c-btn" id="btnShuffle" onclick="toggleShuffle()">🔀</button>
+                <button class="c-btn" onclick="skip(-10)">↺</button>
+                <button class="c-btn" onclick="prevSong()">⏮</button>
+                <button class="big-play" id="fpPlayBtn" onclick="toggleAudio()">▶</button>
+                <button class="c-btn" onclick="nextSong()">⏭</button>
+                <button class="c-btn" onclick="skip(10)">↻</button>
+                <button class="c-btn" id="btnLoop" onclick="toggleLoop()">🔁</button>
+            </div>
+            <div class="dj-btn-container">
+                <button id="btnDJ" class="dj-toggle-btn" onclick="toggleDJMode()">📡 DJ MODE: OFF</button>
+            </div>
+        </div>
+        <div class="fp-sidebar" id="fpSidebar">
+            <input type="text" class="list-search" placeholder="Search playlist..." onkeyup="filterPlaylist(this.value)">
+            <div class="song-list-container" id="playlistContainer"></div>
+        </div>
+    </div>
+
+    <div class="video-modal" id="videoModal"><div class="close-vid" onclick="closeVideo()">⬅ Back</div><video id="mainVideo" class="main-v" controls playsinline muted autoplay></video></div>
+    <audio id="audio" onended="handleEnd()" ontimeupdate="updateTime()"></audio>
+
+    <script>
+        var db = { movies: [], music: [], downloads: [] }, playlist = [], idx = 0, currentTab = 'movies', socket = io();
+        var pendingUploadFile = null;
+        var audio = document.getElementById('audio');
+        var isShuffle = false, isLoop = false;
+        var isDJMode = false; 
+        var djSessionStarted = false; 
+        var ignoreSocketUpdate = false;
+        var serverOffset = 0; // The crucial sync variable
+        
+        const { createFFmpeg, fetchFile } = FFmpeg;
+        const ffmpeg = createFFmpeg({ log: true });
+
+        // INITIAL TIME SYNC
+        fetch('/api/time').then(r => r.json()).then(d => {
+            serverOffset = d.time - new Date().getTime();
+            console.log("Server Offset calculated: " + serverOffset + "ms");
+        });
+
+        fetch('/api/content').then(r => r.json()).then(data => { db = data; playlist = data.music; renderContent(); renderPlaylist(); });
+        
+        function renderContent() { 
+            var grid = document.getElementById('content-grid'); grid.innerHTML = ""; 
+            var items = (currentTab==='downloads') ? db.downloads : (currentTab==='music' ? db.music : db.movies);
+            items.forEach((item, i) => {
+                var div = document.createElement('div'); div.className='card item-card'; 
+                var path = (currentTab==='downloads') ? 'downloads' : (currentTab==='music'?'music':'movie');
+                if(currentTab !== 'music') {
+                    div.innerHTML = `<div class="thumbnail-wrapper"><video class="preview-video" muted playsinline loop onmouseover="this.play()" onmouseout="this.pause()"><source src="/stream/${path}/${encodeURIComponent(item.name)}"></video></div><div class="title">${item.name}</div><div class="btn-group"><button class="btn" onclick="playVideo('${encodeURIComponent(item.name)}', '${path}')">▶ PLAY</button><a href="/download/${path}/${encodeURIComponent(item.name)}" class="btn btn-save">⬇ SAVE</a></div>`;
+                } else {
+                    div.innerHTML = `<div onclick="playMusic(${i})" style="cursor:pointer; padding:20px;">🎵<div class="title">${item.name}</div></div>`;
+                }
+                grid.appendChild(div);
+            });
+        }
+
+        function renderPlaylist() { 
+            var pl = document.getElementById('playlistContainer'); pl.innerHTML = ""; 
+            playlist.forEach((song, i) => { 
+                var d = document.createElement('div'); d.className = "song-row"; d.id = "pl-song-"+i; 
+                d.innerHTML = `<div onclick="playMusic(${i})" style="flex:1;">🎵 ${song.name}</div>`; 
+                pl.appendChild(d); 
+            }); 
+        }
+        
+        // --- SOCKET EVENTS ---
+        
+        socket.on('trigger_audio', data => {
+            var match = playlist.find(s => s.name === data.name);
+            if(match) {
+                var newIdx = playlist.indexOf(match);
+                if(newIdx !== -1) idx = newIdx;
+                djSessionStarted = true; 
+                
+                if (data.start_at) {
+                    // Future scheduled playback
+                    loadSong(match.name);
+                    audio.load(); // Buffer now
+                    
+                    var targetTime = data.start_at - serverOffset; // Convert server time to local time
+                    var now = new Date().getTime();
+                    var delay = targetTime - now;
+                    
+                    if (delay > 0) {
+                        setTimeout(() => {
+                            audio.play();
+                            updateUI(true);
+                        }, delay);
+                    } else {
+                        // We are late, play immediately and seek
+                        audio.play();
+                        audio.currentTime = Math.abs(delay) / 1000;
+                        updateUI(true);
+                    }
+                } else {
+                    // Immediate playback (gapless)
+                    loadSong(match.name);
+                    audio.play(); 
+                    updateUI(true);
+                }
+            }
+        });
+
+        socket.on('trigger_sync', data => {
+            ignoreSocketUpdate = true;
+            if (data.action === 'play') { audio.play(); updateUI(true); }
+            else if (data.action === 'pause') { audio.pause(); updateUI(false); }
+            else if (data.action === 'seek') { audio.currentTime = data.time; }
+            setTimeout(() => ignoreSocketUpdate = false, 500); 
+        });
+
+        function loadSong(name) {
+            document.getElementById('miniTitle').innerText = name;
+            document.getElementById('fpTitle').innerText = name;
+            audio.src = `/stream/music/${encodeURIComponent(name)}`;
+            document.querySelectorAll('.song-row').forEach(r => r.classList.remove('active'));
+            var row = document.getElementById('pl-song-'+idx);
+            if(row) row.classList.add('active');
+        }
+
+        function toggleDJMode() {
+            isDJMode = !isDJMode;
+            if(isDJMode) djSessionStarted = false;
+            
+            var btn = document.getElementById('btnDJ');
+            if(isDJMode) {
+                btn.classList.add('active');
+                btn.innerText = "📡 DJ MODE: ON";
+            } else {
+                btn.classList.remove('active');
+                btn.innerText = "📡 DJ MODE: OFF";
+            }
+        }
+
+        function playMusic(i) {
+            idx = i;
+            var song = playlist[i];
+            
+            if(isDJMode) {
+                if (!djSessionStarted) {
+                    // First song logic with countdown UI
+                    socket.emit('dj_play', {name: song.name}); // Server will add timestamp
+                    
+                    // Local countdown UI
+                    var cd = document.getElementById('countdown');
+                    cd.style.display = 'flex';
+                    cd.innerText = "3";
+                    setTimeout(() => { cd.innerText = "2"; }, 1000);
+                    setTimeout(() => { cd.innerText = "1"; }, 2000);
+                    setTimeout(() => { cd.style.display = 'none'; }, 3000);
+                    return; 
+                } else {
+                    // Gapless play
+                    socket.emit('dj_play', {name: song.name});
+                }
+            }
+            
+            loadSong(song.name);
+            audio.play();
+            updateUI(true);
+            openPlayer(); 
+        }
+
+        function toggleAudio() {
+            if (audio.paused) { 
+                audio.play(); 
+                if(isDJMode) socket.emit('dj_sync', {action: 'play'});
+                updateUI(true); 
+            } else { 
+                audio.pause(); 
+                if(isDJMode) socket.emit('dj_sync', {action: 'pause'});
+                updateUI(false); 
+            }
+        }
+
+        function seekAudio() { 
+            var time = audio.duration * (document.getElementById('seekSlider').value / 100);
+            audio.currentTime = time;
+            if(isDJMode) socket.emit('dj_sync', {action: 'seek', time: time});
+        }
+
+        function updateUI(isPlaying) {
+            var t = isPlaying ? "⏸" : "▶";
+            document.getElementById('miniPlayBtn').innerText = t;
+            document.getElementById('fpPlayBtn').innerText = t;
+            if (isPlaying) document.getElementById('vinyl').classList.add('spinning');
+            else document.getElementById('vinyl').classList.remove('spinning');
+        }
+
+        function openPlayer() { document.getElementById('fullPlayer').classList.add('active'); }
+        function closePlayer() { document.getElementById('fullPlayer').classList.remove('active'); }
+        function togglePlaylist() { document.getElementById('fpSidebar').classList.toggle('expanded'); }
+        
+        function nextSong() { 
+            if(isShuffle) idx = Math.floor(Math.random() * playlist.length); 
+            else idx = (idx + 1) % playlist.length; 
+            playMusic(idx); 
+        }
+        function prevSong() { idx = (idx - 1 + playlist.length) % playlist.length; playMusic(idx); }
+        function toggleShuffle() { isShuffle = !isShuffle; document.getElementById('btnShuffle').classList.toggle('active'); }
+        function toggleLoop() { isLoop = !isLoop; document.getElementById('btnLoop').classList.toggle('active'); }
+        
+        function skip(seconds) { 
+            audio.currentTime += seconds; 
+            if(isDJMode) socket.emit('dj_sync', {action: 'seek', time: audio.currentTime});
+        }
+        
+        function updateTime() { if (audio.duration) document.getElementById('seekSlider').value = (audio.currentTime / audio.duration) * 100; }
+        function handleEnd() { if (isLoop) { audio.currentTime = 0; audio.play(); } else nextSong(); }
+
+        function filterPlaylist(val) {
+            val = val.toLowerCase();
+            document.querySelectorAll('.song-row').forEach(row => {
+                row.style.display = row.innerText.toLowerCase().includes(val) ? 'flex' : 'none';
+            });
+        }
+
+        function showTab(t) { currentTab=t; document.querySelectorAll('.cat-btn').forEach(b=>b.classList.remove('active')); event.target.classList.add('active'); renderContent(); }
+        function filterContent(val) { val=val.toLowerCase(); document.querySelectorAll('.item-card').forEach(el=>el.style.display=el.innerText.toLowerCase().includes(val)?'block':'none'); }
+
+        // --- UPLOAD & DOWNLOAD LOGIC ---
+        function promptDestination() {
+            var input = document.getElementById('file');
+            if (input.files && input.files[0]) {
+                pendingUploadFile = input.files[0];
+                document.getElementById('destFileName').innerText = pendingUploadFile.name;
+                var btn1 = document.getElementById('btnDest1');
+                var btn2 = document.getElementById('btnDest2');
+                
+                if (pendingUploadFile.name.endsWith('.mp3')) {
+                    btn1.innerText = "Music Folder"; 
+                    btn1.onclick = function() { executeUpload('music', 'none'); };
+                    document.querySelector('.opt-radio-group').style.display = 'none';
+                } else {
+                    btn1.innerText = "Movies Folder"; 
+                    btn1.onclick = function() { checkOptAndUpload('movies'); };
+                    document.querySelector('.opt-radio-group').style.display = 'flex';
+                }
+                btn2.innerText = "Downloads Folder"; 
+                btn2.onclick = function() { checkOptAndUpload('downloads'); };
+                document.getElementById('destModal').style.display = 'flex';
+            }
+        }
+
+        function checkOptAndUpload(target) {
+            var radios = document.getElementsByName('optMode');
+            var mode = 'client';
+            for (var i = 0; i < radios.length; i++) { if (radios[i].checked) mode = radios[i].value; }
+            
+            if (mode === 'client') {
+                closeDestModal();
+                processClientSide(target);
+            } else {
+                executeUpload(target, mode);
+            }
+        }
+
+        async function processClientSide(target) {
+            document.getElementById('optBar').style.display = 'block';
+            document.getElementById('optMsg').innerText = "Initializing...";
+            
+            if (!window.crossOriginIsolated && !window.SharedArrayBuffer) {
+                if(confirm("Client-Side unavailable (Security). Switch to Server-Side?")) executeUpload(target, 'server');
+                else { document.getElementById('optBar').style.display='none'; }
+                return;
+            }
+
+            try {
+                if (!ffmpeg.isLoaded()) await ffmpeg.load();
+                ffmpeg.FS('writeFile', pendingUploadFile.name, await fetchFile(pendingUploadFile));
+                await ffmpeg.run('-i', pendingUploadFile.name, '-c:v', 'libx264', '-profile:v', 'baseline', '-level', '3.0', '-c:a', 'aac', '-b:a', '128k', 'output.mp4');
+                var data = ffmpeg.FS('readFile', 'output.mp4');
+                pendingUploadFile = new File([new Blob([data.buffer], { type: 'video/mp4' })], pendingUploadFile.name.replace(/\.[^/.]+$/, "") + ".mp4", { type: 'video/mp4' });
+                executeUpload(target, 'client');
+            } catch (e) {
+                if(confirm("Client conversion failed. Try Server-Side?")) executeUpload(target, 'server');
+                else document.getElementById('optBar').style.display='none';
+            }
+        }
+
+        function executeUpload(target, mode) {
+            document.getElementById('destModal').style.display = 'none';
+            var fd = new FormData(); 
+            fd.append('file', pendingUploadFile); 
+            fd.append('target', target);
+            fd.append('opt_mode', mode); 
+            
+            document.getElementById('optBar').style.display = 'block';
+            document.getElementById('optMsg').innerText = "Uploading...";
+
+            var xhr = new XMLHttpRequest();
+            xhr.upload.onprogress = function(e) { if(e.lengthComputable) document.getElementById('optFill').style.width = Math.round((e.loaded/e.total)*100) + '%'; };
+            xhr.onload = function() { document.getElementById('optBar').style.display='none'; location.reload(); };
+            xhr.open("POST", "/upload"); xhr.send(fd);
+        }
+
+        function closeDestModal() { document.getElementById('destModal').style.display = 'none'; document.getElementById('file').value = ""; }
+        function playVideo(n, p) { document.getElementById('mainVideo').src=`/stream/${p}/${n}`; document.getElementById('videoModal').classList.add('active'); document.getElementById('mainVideo').play(); }
+        function closeVideo() { document.getElementById('mainVideo').pause(); document.getElementById('videoModal').classList.remove('active'); }
+        
+        function fetchInfo() { socket.emit('fetch_info', {url: document.getElementById('dlLink').value}); }
+        socket.on('info_result', i => { 
+            if(i.error) alert(i.error);
+            else {
+                var html = "";
+                for(var k in i.sizes) html += `<button class="qual-btn" onclick="startDL('${k}')">${k}<br>${i.sizes[k]}</button>`;
+                document.getElementById('dlOptions').innerHTML = html;
+            }
+        });
+        function startDL(q) { socket.emit('start_download', {url:document.getElementById('dlLink').value, quality:q}); }
+        socket.on('dl_progress', d => { document.getElementById('dlMsg').innerText=d.msg; if(d.percent) document.getElementById('dlBar').style.width=d.percent; });
+        socket.on('dl_complete', d => { alert(d.msg); location.reload(); });
+        socket.on('refresh_library', () => location.reload());
+        socket.on('opt_progress', d => { document.getElementById('optBar').style.display='block'; document.getElementById('optMsg').innerText=d.msg; document.getElementById('optFill').style.width=d.percent+'%'; });
+        socket.on('opt_hide', () => document.getElementById('optBar').style.display='none');
+    </script>
+
+    {% elif page == 'login' %}
+    <header><a href="/" class="logo">⬅ Back</a></header>
+    <div style="text-align:center; padding:100px 20px;">
+        <form method="post"><input type="password" name="password" placeholder="Passcode" style="padding:10px;"><br><br><button>Unlock</button></form>
+    </div>
+
+    {% elif page == 'admin' %}
+    <header><div class="logo">Admin Panel</div><a href="/logout" class="admin-btn">🚪</a></header>
+    <div class="container">
+        <div style="display:flex; justify-content:center; margin-bottom:20px;">
+            <a href="/admin/fix_library" class="dl-btn" style="background:#00ff88; color:black;">🔧 Repair Library (Fix All Videos)</a>
+        </div>
+
+        <div style="display:flex; gap:10px; margin-bottom:20px; overflow-x:auto;">
+            <div class="stat-card"><div class="stat-label">Total</div><div class="stat-val">{{ data.stats.total }}</div></div>
+            <div class="stat-card"><div class="stat-label">Movies</div><div class="stat-val">{{ data.stats.movies }}</div></div>
+            <div class="stat-card"><div class="stat-label">Music</div><div class="stat-val">{{ data.stats.music }}</div></div>
+            <div class="stat-card"><div class="stat-label">Downloads</div><div class="stat-val">{{ data.stats.downloads }}</div></div>
+        </div>
+        <div class="category-nav">
+            <button class="cat-btn active" onclick="showAdminTab('movies', this)">Movies</button>
+            <button class="cat-btn" onclick="showAdminTab('music', this)">Music</button>
+            <button class="cat-btn" onclick="showAdminTab('downloads', this)">Downloads</button>
+        </div>
+        <div id="adm-movies" class="admin-section active"><table class="admin-table"><thead><tr><th>Name</th><th>Size</th><th>Date</th><th>Action</th></tr></thead><tbody>{% for item in data.movies %}<tr><td>{{ item.name }}</td><td>{{ item.size }}</td><td>{{ item.date }}</td><td><a href="/delete/movies/{{ item.name }}" class="del-btn" onclick="return confirm('Delete?')">DELETE</a></td></tr>{% else %}<tr><td colspan="4" style="text-align:center; padding:20px; opacity:0.5">No Movies</td></tr>{% endfor %}</tbody></table></div>
+        <div id="adm-music" class="admin-section"><table class="admin-table"><thead><tr><th>Name</th><th>Size</th><th>Date</th><th>Action</th></tr></thead><tbody>{% for item in data.music %}<tr><td>{{ item.name }}</td><td>{{ item.size }}</td><td>{{ item.date }}</td><td><a href="/delete/music/{{ item.name }}" class="del-btn" onclick="return confirm('Delete?')">DELETE</a></td></tr>{% else %}<tr><td colspan="4" style="text-align:center; padding:20px; opacity:0.5">No Music</td></tr>{% endfor %}</tbody></table></div>
+        <div id="adm-downloads" class="admin-section"><table class="admin-table"><thead><tr><th>Name</th><th>Size</th><th>Date</th><th>Action</th></tr></thead><tbody>{% for item in data.downloads %}<tr><td>{{ item.name }}</td><td>{{ item.size }}</td><td>{{ item.date }}</td><td><a href="/delete/downloads/{{ item.name }}" class="del-btn" onclick="return confirm('Delete?')">DELETE</a></td></tr>{% else %}<tr><td colspan="4" style="text-align:center; padding:20px; opacity:0.5">No Downloads</td></tr>{% endfor %}</tbody></table></div>
+        <script>function showAdminTab(id, btn) { document.querySelectorAll('.admin-section').forEach(el => el.classList.remove('active')); document.getElementById('adm-' + id).classList.add('active'); document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active')); btn.classList.add('active'); }</script>
+    </div>
+    {% endif %}
+</body>
+</html>
